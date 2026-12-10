@@ -12,6 +12,8 @@
    limitations under the License.
 """
 import re
+from unittest.mock import patch
+import requests
 
 import django
 import pytest
@@ -171,17 +173,18 @@ def test_get_logout_non_existing_user(api_client):
         ({'email': 'user@example.com', 'username': 'user', 'password': 'test-pass', 'password2': 'test-pass', 'check_interval': 'automatic'}, 201),
     ]
 )
-def test_registration(api_client, data, status_code):
+def test_registration(api_client, data, status_code, hcaptcha_success):
     """
     Test user registration by providing different scenarios with the expected status_code
     """
     url = reverse('register_api')
+    data = {**data, 'hcaptcha_token': 'test-token', 'continuous_alert': False}
     response = api_client.post(url, data)
     assert response.status_code == status_code
 
 
 @pytest.mark.django_db
-def test_email_verification_success(api_client):
+def test_email_verification_success(api_client, hcaptcha_success):
     """
     Test email verification
     """
@@ -190,7 +193,9 @@ def test_email_verification_success(api_client):
         'username': 'user',
         'password': 'test-pass',
         'password2': 'test-pass',
-        'check_interval': 'automatic'
+        'check_interval': 'automatic',
+        'continuous_alert': False,
+        'hcaptcha_token': 'test-token',
     }
 
     registration_url = reverse('register_api')
@@ -220,7 +225,7 @@ def test_email_verification_success(api_client):
 
 
 @pytest.mark.django_db
-def test_email_verification_fail(api_client):
+def test_email_verification_fail(api_client, hcaptcha_success):
     """
     Test email verification using the wrong token
     """
@@ -229,7 +234,9 @@ def test_email_verification_fail(api_client):
         'username': 'user',
         'password': 'test-pass',
         'password2': 'test-pass',
-        'check_interval': 'automatic'
+        'check_interval': 'automatic',
+        'continuous_alert': False,
+        'hcaptcha_token': 'test-token',
     }
 
     registration_url = reverse('register_api')
@@ -539,3 +546,64 @@ def test_reset_password_complete_fail(api_client, create_user_resource):
     actual_result = set_new_password_response.json()
     assert set_new_password_response.status_code == 400
     assert actual_result == {'error': ['The reset link is invalid']}
+
+
+@pytest.fixture
+def hcaptcha_success(settings):
+    settings.HCAPTCHA_SECRET = 'test-secret'
+    settings.HCAPTCHA_SITEKEY = 'test-sitekey'
+    with patch('users.views.requests.post') as verify:
+        verify.return_value.json.return_value = {'success': True}
+        yield verify
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('scenario, expected_status', [
+    ('success', 201), ('missing', 400), ('blank', 400),
+    ('invalid', 400), ('expired', 400), ('reused', 400),
+    ('timeout', 503), ('http_error', 503), ('bad_json', 503),
+    ('bad_shape', 400), ('truthy_success', 400),
+    ('no_secret', 503), ('no_sitekey', 503),
+])
+def test_registration_hcaptcha(api_client, settings, hcaptcha_success, scenario, expected_status):
+    payload = {
+        'username': 'captcha-user', 'email': 'captcha@example.com',
+        'password': 'test-pass', 'password2': 'test-pass',
+        'check_interval': 'automatic', 'continuous_alert': False,
+        'hcaptcha_token': 'test-token',
+    }
+    if scenario == 'missing':
+        payload.pop('hcaptcha_token')
+    elif scenario == 'blank':
+        payload['hcaptcha_token'] = ''
+    elif scenario in ('invalid', 'expired', 'reused'):
+        hcaptcha_success.return_value.json.return_value = {'success': False}
+    elif scenario == 'timeout':
+        hcaptcha_success.side_effect = requests.Timeout()
+    elif scenario == 'http_error':
+        hcaptcha_success.return_value.raise_for_status.side_effect = requests.HTTPError()
+    elif scenario == 'bad_json':
+        hcaptcha_success.return_value.json.side_effect = ValueError()
+    elif scenario == 'bad_shape':
+        hcaptcha_success.return_value.json.return_value = []
+    elif scenario == 'truthy_success':
+        hcaptcha_success.return_value.json.return_value = {'success': 'false'}
+    elif scenario == 'no_secret':
+        settings.HCAPTCHA_SECRET = ''
+    elif scenario == 'no_sitekey':
+        settings.HCAPTCHA_SITEKEY = ''
+
+    response = api_client.post(reverse('register_api'), payload, format='json')
+    assert response.status_code == expected_status
+    assert User.objects.filter(username='captcha-user').exists() == (expected_status == 201)
+    assert len(django.core.mail.outbox) == (1 if expected_status == 201 else 0)
+    if scenario in ('missing', 'blank', 'no_secret', 'no_sitekey'):
+        hcaptcha_success.assert_not_called()
+    else:
+        hcaptcha_success.assert_called_once_with(
+            'https://api.hcaptcha.com/siteverify',
+            data={'secret': 'test-secret', 'sitekey': 'test-sitekey', 'response': 'test-token'},
+            timeout=10,
+        )
+    if expected_status != 201:
+        assert 'hcaptcha_token' in response.json()
