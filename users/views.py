@@ -13,6 +13,8 @@
 """
 import django
 import jwt
+import requests
+from django.conf import settings as django_settings
 from django.contrib.auth import logout
 from thr import settings
 from rest_framework import status, authentication, permissions
@@ -95,6 +97,34 @@ class RegistrationViewAPI(APIView):
         serializer = RegistrationSerializer(data=request.data)
 
         if serializer.is_valid():
+            if not django_settings.HCAPTCHA_SECRET or not django_settings.HCAPTCHA_SITEKEY:
+                return Response(
+                    {'hcaptcha_token': ['Registration verification is unavailable. Please try again later.']},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE
+                )
+            try:
+                verification = requests.post(
+                    'https://api.hcaptcha.com/siteverify',
+                    data={
+                        'secret': django_settings.HCAPTCHA_SECRET,
+                        'sitekey': django_settings.HCAPTCHA_SITEKEY,
+                        'response': serializer.validated_data['hcaptcha_token'],
+                    },
+                    timeout=10,
+                )
+                verification.raise_for_status()
+                result = verification.json()
+                if not isinstance(result, dict) or result.get('success') is not True:
+                    return Response(
+                        {'hcaptcha_token': ['Verification failed. Please complete the challenge again.']},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+            except (requests.RequestException, ValueError):
+                return Response(
+                    {'hcaptcha_token': ['Registration verification is unavailable. Please try again later.']},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE
+                )
+
             new_user = serializer.save()
 
             # token = Token.objects.create(user=new_user).key

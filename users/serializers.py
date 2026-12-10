@@ -25,6 +25,7 @@ User = get_user_model()
 
 
 class RegistrationSerializer(serializers.ModelSerializer):
+    hcaptcha_token = serializers.CharField(write_only=True, max_length=4096)
     email = serializers.EmailField(required=True, max_length=128)
     check_interval = serializers.CharField(required=True, max_length=128)
     continuous_alert = serializers.BooleanField(required=True)
@@ -33,6 +34,7 @@ class RegistrationSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = [
+            'hcaptcha_token',
             'email',
             'username',
             'password',

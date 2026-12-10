@@ -240,3 +240,20 @@ This will rebuild the ES index and extract `configuration`, `data`, `file type` 
 ## APIs Endpoints
 
 See [APIs Endpoints status](apis_endpoints_status.md)
+
+### Registration verification (hCaptcha)
+
+Set `HCAPTCHA_SECRET` and `HCAPTCHA_SITEKEY` in the backend environment using
+credentials from the hCaptcha dashboard. Set the same public site key as
+`REACT_APP_HCAPTCHA_SITEKEY` when building the frontend. Keep the secret only on
+the server. No database migration is needed.
+
+`POST /api/user/register` requires `hcaptcha_token` in addition to the existing
+registration fields. The server verifies it with hCaptcha before account creation
+or activation email delivery. Missing, expired or reused tokens are rejected;
+missing configuration, verification timeouts and service errors block registration.
+All registration clients must supply a fresh token for each attempt.
+
+Use the documented hCaptcha test key pair only in development/test environments:
+https://docs.hcaptcha.com/#integration-testing-test-keys . Live keys and an allowed
+hostname are required in production.

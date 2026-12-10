@@ -283,3 +283,8 @@ FACETS_LENGHT = 30
 
 # Whether to append trailing slashes to URLs.
 APPEND_SLASH = False
+
+
+# Registration always requires hCaptcha. Secrets must only be set on the server.
+HCAPTCHA_SECRET = os.environ.get('HCAPTCHA_SECRET', '')
+HCAPTCHA_SITEKEY = os.environ.get('HCAPTCHA_SITEKEY', '')
